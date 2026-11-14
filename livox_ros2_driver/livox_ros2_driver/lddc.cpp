@@ -636,9 +636,17 @@ void Lddc::CallbackSetMode(
     switch(request->set_mode)
     {
         case livox_interfaces::srv::SetMode::Request::MODE_NORMAL: {
+            LidarDevice *p_lidar = &lds_->lidars_[handle];
             LidarSetMode(handle, LidarMode::kLidarModeNormal, FeedbackSetMode, lds_);
-            // Because the connect-state is not updated when changing the mode to normal, update it explicitly
-            lds_->lidars_[handle].connect_state = kConnectStateOn;
+            // A lidar that is already in state NORMAL and sampling must keep its connect-state: no state change
+            // follows, so nothing would start the sampling again and the topic would stay silent.
+            // In every other case fall back to kConnectStateOn, so that the change to state NORMAL configures
+            // the lidar and starts sampling (see LdsLidar::OnDeviceChange and LdsLidar::Supervise).
+            if (!((p_lidar->info.state == kLidarStateNormal) &&
+                  (p_lidar->connect_state == kConnectStateSampling)) &&
+                (p_lidar->connect_state != kConnectStateOff)) {
+                p_lidar->connect_state = kConnectStateOn;
+            }
             RCLCPP_INFO(cur_node_->get_logger(), "Lidar[%d]: Trying to set mode to NORMAL", handle);
         }; break;
         case livox_interfaces::srv::SetMode::Request::MODE_POWERSAVING: {
@@ -737,7 +745,6 @@ std::shared_ptr<rclcpp::PublisherBase> Lddc::GetCurrentImuPublisher(uint8_t hand
       queue_size = queue_size * 2; // queue size is 64 for only one lidar
       private_imu_pub_[handle] = CreatePublisher(kLivoxImuMsg, topic_name,
           queue_size);
-      CreateModeServices(handle, topic_name);
     }
     return private_imu_pub_[handle];
   } else {
@@ -745,7 +752,6 @@ std::shared_ptr<rclcpp::PublisherBase> Lddc::GetCurrentImuPublisher(uint8_t hand
       std::string topic_name("livox/imu");
       queue_size = queue_size * 8; // shared queue size is 256, for all lidars
       global_imu_pub_ = CreatePublisher(kLivoxImuMsg, topic_name, queue_size);
-      CreateModeServices(handle, topic_name);
     }
     return global_imu_pub_;
   }

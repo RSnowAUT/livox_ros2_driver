@@ -434,6 +434,8 @@ class Lds {
   void CleanRequestExit() { request_exit_ = false; }
   bool IsRequestExit() { return request_exit_; }
   virtual void PrepareExit(void);
+  /** Called about once per second; lets a data source recover stalled lidars. */
+  virtual void Supervise(void) {}
   void UpdateLidarInfoByEthPacket(LidarDevice *p_lidar, \
       LivoxEthPacket* eth_packet);
   uint8_t lidar_count_;                 /**< Lidar access handle. */

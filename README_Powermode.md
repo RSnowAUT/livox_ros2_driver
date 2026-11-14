@@ -55,3 +55,19 @@ livox_interfaces.srv.SetMode_Response(success=True)
 
 If the value of success is ```true```, then the service-call was successful and the powermode should have been changed.
 
+
+## Service names and wake-up behaviour (branch `fix/wake-from-power-saving`)
+
+The mode services are created together with the point cloud publisher of a lidar, so they exist only after
+the lidar has published its first point cloud:
+
+- `multi_topic = 1`: `/livox/lidar_<broadcast_code>/get_mode` and `/livox/lidar_<broadcast_code>/set_mode`,
+  one pair per lidar.
+- `multi_topic = 0`: `/livox/lidar/get_mode` and `/livox/lidar/set_mode`. They act on **one** lidar only, the
+  first one that published.
+
+`set_mode` returns `success: true` as soon as the command is sent. Use `get_mode` to see when the lidar
+has reached the mode.
+
+After a change back to NORMAL the driver configures the lidar again and restarts sampling. A lidar that is
+in state NORMAL but not sampling for 3 s is recovered automatically (`LdsLidar::Supervise`).

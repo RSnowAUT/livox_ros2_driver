@@ -66,6 +66,8 @@ class Lddc {
   void DistributeLidarData(void);
   void CreateBagFile(const std::string &file_name);
   void PrepareExit(void);
+  /** Call about once per second, see Lds::Supervise */
+  void Supervise(void) { if (lds_) { lds_->Supervise(); } }
 
   uint8_t GetTransferFormat(void) { return transfer_format_; }
   uint8_t IsMultiTopic(void) { return use_multi_topic_; }

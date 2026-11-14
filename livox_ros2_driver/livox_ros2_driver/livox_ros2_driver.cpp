@@ -190,6 +190,11 @@ LivoxDriver::LivoxDriver(const rclcpp::NodeOptions & node_options)
   }
 
   poll_thread_ = std::make_shared<std::thread>(&LivoxDriver::pollThread, this);
+
+  /** Recover lidars that are in state NORMAL but not sampling, e.g. after a
+   *  wake-up from power saving mode */
+  supervise_timer_ = this->create_wall_timer(
+    std::chrono::seconds(1), [this]() {lddc_ptr_->Supervise();});
 }
 
 LivoxDriver::~LivoxDriver()

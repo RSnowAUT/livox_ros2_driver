@@ -58,6 +58,12 @@ class LdsLidar : public Lds {
   ~LdsLidar();
   LdsLidar &operator=(const LdsLidar &) = delete;
   virtual void PrepareExit(void);
+  virtual void Supervise(void);
+
+  /** Send the user config to a lidar in state NORMAL and start sampling.
+   *  Does nothing unless the lidar is connected, idle (kConnectStateOn) and
+   *  in state NORMAL. Returns true if the configuration was started. */
+  static bool ConfigureLidar(uint8_t handle);
 
   static void OnLidarDataCb(uint8_t handle, LivoxEthPacket *data,
                             uint32_t data_num, void *client_data);
@@ -118,6 +124,8 @@ class LdsLidar : public Lds {
   std::mutex config_mutex_;
   // In case the Livox is at a different state than NORMAL when starting the driver, set it to NORMAL to wake it up
   bool initial_wakeup_livox_[kMaxLidarCount] = {false};
+  // Seconds a lidar has been in state NORMAL without sampling (see Supervise)
+  uint8_t stalled_ticks_[kMaxLidarCount] = {0};
 };
 
 }  // namespace livox_ros

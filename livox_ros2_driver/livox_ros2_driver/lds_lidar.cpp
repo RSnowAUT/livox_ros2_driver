@@ -249,6 +249,15 @@ void LdsLidar::OnDeviceChange(const DeviceInfo *info, DeviceEvent type) {
     ResetLidar(p_lidar, kSourceRawLidar);
   } else if (type == kEventStateChange) {
     p_lidar->info = *info;
+    /** A lidar that left the state NORMAL (power saving, standby, init,
+     *  error) is not sampling any more. Fall back to kConnectStateOn, so
+     *  that the next change to NORMAL configures it and starts sampling
+     *  again. Without this the lidar stays silent after a wake-up. */
+    if ((info->state != kLidarStateNormal) &&
+        (p_lidar->connect_state > kConnectStateOn)) {
+      lock_guard<mutex> lock(g_lds_ldiar->config_mutex_);
+      p_lidar->connect_state = kConnectStateOn;
+    }
   }
 
   if (p_lidar->connect_state == kConnectStateOn) {
@@ -258,53 +267,8 @@ void LdsLidar::OnDeviceChange(const DeviceInfo *info, DeviceEvent type) {
            p_lidar->info.feature);
     SetErrorMessageCallback(handle, LidarErrorStatusCb);
 
-    /** Config lidar parameter */
-    if (p_lidar->info.state == kLidarStateNormal) {
-      /** Ensure the thread safety for set_bits and connect_state */
-      lock_guard<mutex> lock(g_lds_ldiar->config_mutex_);
-
-      if (p_lidar->config.coordinate != 0) {
-        SetSphericalCoordinate(handle, SetCoordinateCb, g_lds_ldiar);
-      } else {
-        SetCartesianCoordinate(handle, SetCoordinateCb, g_lds_ldiar);
-      }
-      p_lidar->config.set_bits |= kConfigCoordinate;
-
-      if (kDeviceTypeLidarMid40 != info->type) {
-        LidarSetPointCloudReturnMode(
-            handle, (PointCloudReturnMode)(p_lidar->config.return_mode),
-            SetPointCloudReturnModeCb, g_lds_ldiar);
-        p_lidar->config.set_bits |= kConfigReturnMode;
-      }
-
-      if ((kDeviceTypeLidarMid70 != info->type) &&
-          (kDeviceTypeLidarMid40 != info->type)) {
-        LidarSetImuPushFrequency(handle, (ImuFreq)(p_lidar->config.imu_rate),
-                                 SetImuRatePushFrequencyCb, g_lds_ldiar);
-        p_lidar->config.set_bits |= kConfigImuRate;
-      }
-
-      if (p_lidar->config.extrinsic_parameter_source ==
-          kExtrinsicParameterFromLidar) {
-        LidarGetExtrinsicParameter(handle, GetLidarExtrinsicParameterCb,
-                                   g_lds_ldiar);
-        p_lidar->config.set_bits |= kConfigGetExtrinsicParameter;
-      }
-
-      if (kDeviceTypeLidarTele == info->type) {
-        if (p_lidar->config.enable_high_sensitivity) {
-          LidarEnableHighSensitivity(handle, SetHighSensitivityCb, g_lds_ldiar);
-          printf("Enable high sensitivity\n");
-        } else {
-          LidarDisableHighSensitivity(handle, SetHighSensitivityCb,
-                                      g_lds_ldiar);
-          printf("Disable high sensitivity\n");
-        }
-        p_lidar->config.set_bits |= kConfigSetHighSensitivity;
-      }
-
-      p_lidar->connect_state = kConnectStateConfig;
-    }
+    /** Config lidar parameter and start sampling (only in state NORMAL) */
+    ConfigureLidar(handle);
 
     switch(p_lidar->info.state)
     {
@@ -342,6 +306,97 @@ void LdsLidar::OnDeviceChange(const DeviceInfo *info, DeviceEvent type) {
       case kLidarStateUnknown: {
         //printf("Lidar[%s] state UNKNOWN!\n", info->broadcast_code);
       };
+    }
+  }
+}
+
+/** Send the user config to a lidar in state NORMAL and start sampling. */
+bool LdsLidar::ConfigureLidar(uint8_t handle) {
+  if ((g_lds_ldiar == nullptr) || (handle >= kMaxLidarCount)) {
+    return false;
+  }
+  LidarDevice *p_lidar = &(g_lds_ldiar->lidars_[handle]);
+
+  /** Ensure the thread safety for set_bits and connect_state */
+  lock_guard<mutex> lock(g_lds_ldiar->config_mutex_);
+  if ((p_lidar->connect_state != kConnectStateOn) ||
+      (p_lidar->info.state != kLidarStateNormal)) {
+    return false;
+  }
+
+  /** Bits left over from an interrupted configuration would block the start
+   *  of sampling for ever */
+  p_lidar->config.set_bits = 0;
+
+  if (p_lidar->config.coordinate != 0) {
+    SetSphericalCoordinate(handle, SetCoordinateCb, g_lds_ldiar);
+  } else {
+    SetCartesianCoordinate(handle, SetCoordinateCb, g_lds_ldiar);
+  }
+  p_lidar->config.set_bits |= kConfigCoordinate;
+
+  if (kDeviceTypeLidarMid40 != p_lidar->info.type) {
+    LidarSetPointCloudReturnMode(
+        handle, (PointCloudReturnMode)(p_lidar->config.return_mode),
+        SetPointCloudReturnModeCb, g_lds_ldiar);
+    p_lidar->config.set_bits |= kConfigReturnMode;
+  }
+
+  if ((kDeviceTypeLidarMid70 != p_lidar->info.type) &&
+      (kDeviceTypeLidarMid40 != p_lidar->info.type)) {
+    LidarSetImuPushFrequency(handle, (ImuFreq)(p_lidar->config.imu_rate),
+                             SetImuRatePushFrequencyCb, g_lds_ldiar);
+    p_lidar->config.set_bits |= kConfigImuRate;
+  }
+
+  if (p_lidar->config.extrinsic_parameter_source ==
+      kExtrinsicParameterFromLidar) {
+    LidarGetExtrinsicParameter(handle, GetLidarExtrinsicParameterCb,
+                               g_lds_ldiar);
+    p_lidar->config.set_bits |= kConfigGetExtrinsicParameter;
+  }
+
+  if (kDeviceTypeLidarTele == p_lidar->info.type) {
+    if (p_lidar->config.enable_high_sensitivity) {
+      LidarEnableHighSensitivity(handle, SetHighSensitivityCb, g_lds_ldiar);
+      printf("Enable high sensitivity\n");
+    } else {
+      LidarDisableHighSensitivity(handle, SetHighSensitivityCb, g_lds_ldiar);
+      printf("Disable high sensitivity\n");
+    }
+    p_lidar->config.set_bits |= kConfigSetHighSensitivity;
+  }
+
+  p_lidar->connect_state = kConnectStateConfig;
+  return true;
+}
+
+/** Recover lidars that are in state NORMAL but not sampling.
+ *
+ *  The driver only (re)starts sampling when the SDK reports a state change.
+ *  No such event arrives if the start of sampling failed or timed out
+ *  (StartSampleCb), or if the mode NORMAL was requested for a lidar that
+ *  already was in state NORMAL. In both cases the lidar stayed silent until
+ *  the driver was restarted. Called about once per second. */
+void LdsLidar::Supervise(void) {
+  /** Longer than two SDK heartbeats (0.8 s each), so that a state change
+   *  that is under way is seen first */
+  const uint8_t kStalledTicksBeforeRestart = 3;
+
+  for (uint8_t handle = 0; handle < kMaxLidarCount; handle++) {
+    LidarDevice *p_lidar = &lidars_[handle];
+    if ((p_lidar->connect_state == kConnectStateOn) &&
+        (p_lidar->info.state == kLidarStateNormal)) {
+      if (++stalled_ticks_[handle] >= kStalledTicksBeforeRestart) {
+        stalled_ticks_[handle] = 0;
+        printf("Lidar[%s] is in state NORMAL but not sampling, "
+               "configure it and start sampling again!\n",
+               p_lidar->info.broadcast_code);
+        fflush(stdout);
+        ConfigureLidar(handle);
+      }
+    } else {
+      stalled_ticks_[handle] = 0;
     }
   }
 }
